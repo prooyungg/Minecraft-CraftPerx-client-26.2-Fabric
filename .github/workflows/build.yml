@@ -18,10 +18,15 @@ jobs:
           distribution: temurin
           java-version: 25
 
-      - name: Java surumunu kontrol et
-        run: java -version
+      - name: Java surumunu dogrula
+        run: |
+          java -version
+          if ! java -version 2>&1 | grep -q 'version "25'; then
+            echo "HATA: Java 25 kurulamadi"
+            exit 1
+          fi
 
-      - name: Kodu yerleştir ve derle
+      - name: Kodu yerlestir ve derle
         shell: bash
         run: |
           set -e
@@ -32,12 +37,7 @@ jobs:
           YARN=$(curl -s https://meta.fabricmc.net/v2/versions/yarn/$MC | jq -r '.[0].version // empty')
           API=$(curl -s https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -o "<version>[^<]*+$MC</version>" | tail -1 | sed 's/<[^>]*>//g')
 
-          echo "=============================="
-          echo "Minecraft: $MC"
-          echo "Loader: $LOADER"
-          echo "Yarn: $YARN"
-          echo "Fabric API: $API"
-          echo "=============================="
+          echo "Minecraft: $MC | Loader: $LOADER | Yarn: $YARN | Fabric API: $API"
 
           if [ -z "$YARN" ] || [ -z "$API" ]; then
             echo "HATA: $MC icin Yarn veya Fabric API bulunamadi."
@@ -362,10 +362,10 @@ jobs:
           }
           EOF
 
-          ./gradlew build
+          ./gradlew build --stacktrace
 
       - name: Jar'i yukle
         uses: actions/upload-artifact@v4
         with:
-          name: hudhelper
+          name: CraftPerx-client
           path: template/build/libs/*.jar
