@@ -8,20 +8,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Fabric 1.21.11 template indir
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: FabricMC/fabric-example-mod
-          ref: 1.21.11
           path: template
 
-      - name: Java 21 kur
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
 
-      - name: Kodu yerlestir ve derle
+      - name: Java surumunu kontrol et
+        run: java -version
+
+      - name: Kodu yerleştir ve derle
         shell: bash
         run: |
           set -e
@@ -32,10 +32,12 @@ jobs:
           YARN=$(curl -s https://meta.fabricmc.net/v2/versions/yarn/$MC | jq -r '.[0].version // empty')
           API=$(curl -s https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -o "<version>[^<]*+$MC</version>" | tail -1 | sed 's/<[^>]*>//g')
 
+          echo "=============================="
           echo "Minecraft: $MC"
           echo "Loader: $LOADER"
           echo "Yarn: $YARN"
           echo "Fabric API: $API"
+          echo "=============================="
 
           if [ -z "$YARN" ] || [ -z "$API" ]; then
             echo "HATA: $MC icin Yarn veya Fabric API bulunamadi."
@@ -47,7 +49,7 @@ jobs:
           sed -i "s/^yarn_mappings=.*/yarn_mappings=$YARN/" gradle.properties
           sed -i "s/^fabric_version=.*/fabric_version=$API/" gradle.properties
 
-          rm -rf src/main/java src/main/resources
+          rm -rf src
           mkdir -p src/main/java/com/example/hudhelper src/main/resources
           chmod +x gradlew
 
@@ -341,7 +343,7 @@ jobs:
 
                   int y = 6;
                   for (String s : lines) {
-                      ctx.drawTextWithShadow(c.textRenderer, Text.literal(s), 6, y, 0xFFFFFFFF);
+                      ctx.drawTextWithShadow(c.textRenderer, Text.literal(s), 6, y, 0xFFFFFF);
                       y += 10;
                   }
               }
