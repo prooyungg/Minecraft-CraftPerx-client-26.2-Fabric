@@ -21,10 +21,31 @@ jobs:
       - name: Kodu yerleştir ve derle
         shell: bash
         run: |
+          set -e
+          MC=26.2
           cd template
+
+          LOADER=$(curl -s https://meta.fabricmc.net/v2/versions/loader | jq -r '.[0].version')
+          YARN=$(curl -s https://meta.fabricmc.net/v2/versions/yarn/$MC | jq -r '.[0].version // empty')
+          API=$(curl -s https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -o "[0-9][^<]*+$MC" | tail -1)
+
+          echo "Minecraft: $MC"
+          echo "Loader: $LOADER"
+          echo "Yarn: $YARN"
+          echo "Fabric API: $API"
+
+          if [ -z "$YARN" ] || [ -z "$API" ]; then
+            echo "HATA: Minecraft $MC icin Fabric surumu bulunamadi. Bu surum henuz desteklenmiyor olabilir."
+            exit 1
+          fi
+
+          sed -i "s/^minecraft_version=.*/minecraft_version=$MC/" gradle.properties
+          sed -i "s/^yarn_mappings=.*/yarn_mappings=$YARN/" gradle.properties
+          sed -i "s/^loader_version=.*/loader_version=$LOADER/" gradle.properties
+          sed -i "s/^fabric_version=.*/fabric_version=$API/" gradle.properties
+
           rm -rf src
           mkdir -p src/main/java/com/example/hudhelper src/main/resources
-          sed -i 's/^minecraft_version=.*/minecraft_version=26.2/' gradle.properties
           chmod +x gradlew
 
           cat > src/main/resources/fabric.mod.json << 'EOF'
@@ -41,7 +62,7 @@ jobs:
             "depends": {
               "fabricloader": ">=0.16.0",
               "minecraft": "26.2",
-              "java": ">=21",
+              "java": ">=25",
               "fabric-api": "*"
             }
           }
@@ -57,10 +78,10 @@ jobs:
           import net.fabricmc.loader.api.FabricLoader;
           import net.minecraft.client.MinecraftClient;
           import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.network.PlayerListEntry;
           import net.minecraft.client.option.KeyBinding;
           import net.minecraft.client.render.RenderTickCounter;
           import net.minecraft.client.util.InputUtil;
-          import net.minecraft.client.network.PlayerListEntry;
           import net.minecraft.item.ItemStack;
           import net.minecraft.text.Text;
           import net.minecraft.util.math.BlockPos;
