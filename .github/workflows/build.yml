@@ -33,28 +33,50 @@ jobs:
 
           public class ExampleModClient implements ClientModInitializer {
               private static final Logger LOGGER = LoggerFactory.getLogger("CraftPerx client");
+              private static final long INTERVAL_MS = 15L * 60L * 1000L;
 
               @Override
               public void onInitializeClient() {
                   LOGGER.info("CraftPerx client yuklendi");
+
+                  Thread reminder = new Thread(() -> {
+                      while (true) {
+                          try {
+                              Thread.sleep(INTERVAL_MS);
+                          } catch (InterruptedException e) {
+                              return;
+                          }
+                          LOGGER.info("Mola ver, su ic ve gozlerini dinlendir!");
+                      }
+                  }, "CraftPerx-reminder");
+                  reminder.setDaemon(true);
+                  reminder.start();
               }
           }
           EOF
+          sed -i 's/^minecraft_version=.*/minecraft_version=26.2/' gradle.properties
+          sed -i 's/^fabric_api_version=.*/fabric_api_version=0.161.0+26.2/' gradle.properties
           sed -i 's/"minecraft": "~26.3"/"minecraft": "26.2"/' src/main/resources/fabric.mod.json
           sed -i 's/"name": "Example Mod"/"name": "CraftPerx client"/' src/main/resources/fabric.mod.json
           chmod +x gradlew
           ./gradlew build
 
-      - name: Sinif adlarini ara
+      - name: Sinif adlarini listele
         if: always()
         shell: bash
         run: |
-          echo "=== Minecraft jarlari ==="
-          find ~/.gradle -name "*.jar" 2>/dev/null | grep -i minecraft | head -20
-          echo "=== HUD ve GuiGraphics siniflari ==="
-          for j in $(find ~/.gradle -name "*.jar" 2>/dev/null | grep -i -E "minecraft|rendering|fabric-api"); do
-            unzip -l "$j" 2>/dev/null | grep -E "GuiGraphics|HudElement|HudRender" | awk -v j="$(basename $j)" '{print j": "$4}' | head -30
-          done
+          {
+            echo "=== Minecraft client jar icindeki GUI/HUD siniflari ==="
+            find ~/.gradle -name "minecraft-client*.jar" -print0 2>/dev/null | while IFS= read -r -d '' J; do
+              echo "--- $J"
+              unzip -Z1 "$J" 2>/dev/null | grep -E 'client/gui/.*(Graphics|Hud|Gui)' | head -80 || true
+            done
+            echo "=== Fabric rendering ve HUD siniflari ==="
+            find ~/.gradle -name "*.jar" -print0 2>/dev/null | while IFS= read -r -d '' F; do
+              case "$F" in *rendering*|*fabric-api*) unzip -Z1 "$F" 2>/dev/null | grep -E 'Hud' | head -40 | sed "s|^|$(basename "$F"): |" || true ;; esac
+            done
+          } | tee sinif-listesi.txt
+          echo "Liste yukarida. Sadece bu adimin ciktisini gonder."
 
       - name: Jar'i yukle
         uses: actions/upload-artifact@v4
