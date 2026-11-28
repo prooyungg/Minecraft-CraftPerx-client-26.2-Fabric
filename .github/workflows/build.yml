@@ -18,7 +18,7 @@ jobs:
           distribution: temurin
           java-version: 25
 
-      - name: Istemci kodunu ve sürümü ayarla
+      - name: Kodu yerlestir ve derle
         shell: bash
         run: |
           set -e
@@ -28,15 +28,25 @@ jobs:
           package com.example.client;
 
           import net.fabricmc.api.ClientModInitializer;
-          import org.slf4j.Logger;
-          import org.slf4j.LoggerFactory;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
 
           public class ExampleModClient implements ClientModInitializer {
-              private static final Logger LOGGER = LoggerFactory.getLogger("CraftPerx client");
-
               @Override
               public void onInitializeClient() {
-                  LOGGER.info("CraftPerx client yuklendi");
+                  HudRenderCallback.EVENT.register((graphics, tickCounter) -> {
+                      Minecraft mc = Minecraft.getInstance();
+                      if (mc.player == null) return;
+                      int fps = mc.getFps();
+                      double x = mc.player.getX();
+                      double y = mc.player.getY();
+                      double z = mc.player.getZ();
+                      graphics.drawString(mc.font, "FPS: " + fps, 6, 6, 0xFFFFFF, true);
+                      graphics.drawString(mc.font,
+                              String.format("XYZ: %.1f / %.1f / %.1f", x, y, z),
+                              6, 16, 0xFFFFFF, true);
+                  });
               }
           }
           EOF
