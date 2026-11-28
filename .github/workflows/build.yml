@@ -18,7 +18,7 @@ jobs:
           distribution: temurin
           java-version: 25
 
-      - name: Istemci kodunu yerlestir ve derle
+      - name: Istemci kodunu ve sürümü ayarla
         shell: bash
         run: |
           set -e
@@ -40,6 +40,8 @@ jobs:
               }
           }
           EOF
+          sed -i 's/"minecraft": "~26.3"/"minecraft": "26.2"/' src/main/resources/fabric.mod.json
+          sed -i 's/"name": "Example Mod"/"name": "CraftPerx client"/' src/main/resources/fabric.mod.json
           chmod +x gradlew
           ./gradlew build
 
