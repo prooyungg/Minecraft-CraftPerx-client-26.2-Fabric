@@ -250,7 +250,7 @@ jobs:
                   if (on("speed")) lines.add(String.format("Hiz: %.2f blok/s", bps));
                   if (on("cps")) lines.add("CPS: " + countCps());
                   if (on("ping")) {
-                      var entry = c.getNetworkHandler() == null ? null
+                      PlayerListEntry entry = c.getNetworkHandler() == null ? null
                               : c.getNetworkHandler().getPlayerListEntry(p.getUuid());
                       lines.add("Ping: " + (entry == null ? "?" : entry.getLatency()) + " ms");
                   }
