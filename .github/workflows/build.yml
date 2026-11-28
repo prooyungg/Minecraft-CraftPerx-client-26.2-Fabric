@@ -1,1 +1,342 @@
+name: Build mod
 
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FabricMC/fabric-example-mod
+          path: template
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Kodu yerleştir ve derle
+        shell: bash
+        run: |
+          cd template
+          rm -rf src
+          mkdir -p src/main/java/com/example/hudhelper src/main/resources
+          sed -i 's/^minecraft_version=.*/minecraft_version=26.2/' gradle.properties
+          chmod +x gradlew
+
+          cat > src/main/resources/fabric.mod.json << 'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "hudhelper",
+            "version": "1.0.0",
+            "name": "HUD Helper",
+            "description": "Client-side HUD, waypoint, reminder and chunk saver utilities. No cheats.",
+            "environment": "client",
+            "entrypoints": {
+              "client": ["com.example.hudhelper.HudHelperMod"]
+            },
+            "depends": {
+              "fabricloader": ">=0.16.0",
+              "minecraft": "26.2",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          EOF
+
+          cat > src/main/java/com/example/hudhelper/HudHelperMod.java << 'EOF'
+          package com.example.hudhelper;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.fabricmc.loader.api.FabricLoader;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.render.RenderTickCounter;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.text.Text;
+          import net.minecraft.util.math.BlockPos;
+          import net.minecraft.util.math.ChunkPos;
+          import org.lwjgl.glfw.GLFW;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.time.LocalTime;
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Properties;
+
+          public class HudHelperMod implements ClientModInitializer {
+              static final String[] IDS = {
+                      "fps", "coords", "compass", "speed", "cps", "ping", "memory", "clock",
+                      "daycount", "time", "biome", "dimension", "light", "chunk", "health",
+                      "hunger", "armor", "xp", "durability", "weather", "moonphase",
+                      "difficulty", "entities", "session", "waypoint"
+              };
+              static final Map<String, Boolean> elements = new LinkedHashMap<>();
+              static boolean hudVisible = true;
+              static boolean csEnabled = true;
+              static int csFps = 45;
+              static int csDist = 6;
+              static int reminderMinutes = 15;
+              static String reminderText = "Mola ver, su ic ve gozlerini dinlendir!";
+
+              static KeyBinding toggleKey, addKey, clearKey;
+              static final long START = System.currentTimeMillis();
+              static final Deque<Long> clicks = new ArrayDeque<>();
+              static boolean lastAttack = false;
+              static boolean hasLast = false;
+              static double lastX, lastZ, bps;
+              static final List<double[]> waypoints = new ArrayList<>();
+              static long lastReminder = System.currentTimeMillis();
+              static Integer origDist = null;
+              static boolean csActive = false;
+              static int sampleTicks = 0;
+
+              @Override
+              public void onInitializeClient() {
+                  for (String id : IDS) elements.put(id, true);
+                  load();
+                  toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "key.hudhelper.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.hudhelper"));
+                  addKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "key.hudhelper.add_waypoint", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_N, "category.hudhelper"));
+                  clearKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "key.hudhelper.clear_waypoints", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_M, "category.hudhelper"));
+                  HudRenderCallback.EVENT.register(HudHelperMod::render);
+                  ClientTickEvents.END_CLIENT_TICK.register(HudHelperMod::onTick);
+              }
+
+              static Path cfgPath() {
+                  return FabricLoader.getInstance().getConfigDir().resolve("hudhelper.properties");
+              }
+
+              static void load() {
+                  Path p = cfgPath();
+                  if (!Files.exists(p)) {
+                      save();
+                      return;
+                  }
+                  Properties pr = new Properties();
+                  try (InputStream in = Files.newInputStream(p)) {
+                      pr.load(in);
+                  } catch (IOException e) {
+                      return;
+                  }
+                  hudVisible = Boolean.parseBoolean(pr.getProperty("hud.visible", "true"));
+                  for (String id : IDS) elements.put(id, Boolean.parseBoolean(pr.getProperty("element." + id, "true")));
+                  csEnabled = Boolean.parseBoolean(pr.getProperty("chunksaver.enabled", "true"));
+                  csFps = parseInt(pr.getProperty("chunksaver.fps"), 45);
+                  csDist = parseInt(pr.getProperty("chunksaver.distance"), 6);
+                  reminderMinutes = parseInt(pr.getProperty("reminder.minutes"), 15);
+                  reminderText = pr.getProperty("reminder.text", reminderText);
+              }
+
+              static void save() {
+                  Properties pr = new Properties();
+                  pr.setProperty("hud.visible", String.valueOf(hudVisible));
+                  for (String id : IDS) pr.setProperty("element." + id, String.valueOf(elements.get(id)));
+                  pr.setProperty("chunksaver.enabled", String.valueOf(csEnabled));
+                  pr.setProperty("chunksaver.fps", String.valueOf(csFps));
+                  pr.setProperty("chunksaver.distance", String.valueOf(csDist));
+                  pr.setProperty("reminder.minutes", String.valueOf(reminderMinutes));
+                  pr.setProperty("reminder.text", reminderText);
+                  try (OutputStream out = Files.newOutputStream(cfgPath())) {
+                      pr.store(out, "HUD Helper ayarlari");
+                  } catch (IOException ignored) {
+                  }
+              }
+
+              static int parseInt(String s, int fallback) {
+                  try {
+                      return Integer.parseInt(s.trim());
+                  } catch (Exception e) {
+                      return fallback;
+                  }
+              }
+
+              static boolean on(String id) {
+                  return Boolean.TRUE.equals(elements.get(id));
+              }
+
+              static void onTick(MinecraftClient c) {
+                  while (toggleKey.wasPressed()) {
+                      hudVisible = !hudVisible;
+                      save();
+                  }
+                  while (addKey.wasPressed()) {
+                      if (c.player != null) {
+                          waypoints.add(new double[]{c.player.getX(), c.player.getY(), c.player.getZ()});
+                          c.player.sendMessage(Text.literal("Waypoint eklendi: WP" + waypoints.size()), true);
+                      }
+                  }
+                  while (clearKey.wasPressed()) {
+                      waypoints.clear();
+                  }
+
+                  if (c.player == null) {
+                      hasLast = false;
+                      return;
+                  }
+
+                  boolean atk = c.options.attackKey.isPressed();
+                  if (atk && !lastAttack) clicks.addLast(System.currentTimeMillis());
+                  lastAttack = atk;
+
+                  if (hasLast) {
+                      double dx = c.player.getX() - lastX;
+                      double dz = c.player.getZ() - lastZ;
+                      bps = Math.sqrt(dx * dx + dz * dz) * 20.0;
+                  }
+                  lastX = c.player.getX();
+                  lastZ = c.player.getZ();
+                  hasLast = true;
+
+                  long now = System.currentTimeMillis();
+                  if (reminderMinutes > 0 && now - lastReminder >= reminderMinutes * 60000L) {
+                      lastReminder = now;
+                      c.player.sendMessage(Text.literal(reminderText), true);
+                  }
+
+                  if (!csEnabled) {
+                      restoreDist(c);
+                  } else if (++sampleTicks >= 40) {
+                      sampleTicks = 0;
+                      int fps = c.getCurrentFps();
+                      int cur = c.options.getViewDistance().getValue();
+                      if (!csActive && fps < csFps && cur > csDist) {
+                          origDist = cur;
+                          c.options.getViewDistance().setValue(csDist);
+                          csActive = true;
+                      } else if (csActive && fps > csFps + 20) {
+                          restoreDist(c);
+                      }
+                  }
+              }
+
+              static void restoreDist(MinecraftClient c) {
+                  if (csActive && origDist != null) {
+                      c.options.getViewDistance().setValue(origDist);
+                  }
+                  csActive = false;
+                  origDist = null;
+              }
+
+              static void render(DrawContext ctx, RenderTickCounter counter) {
+                  MinecraftClient c = MinecraftClient.getInstance();
+                  if (!hudVisible || c.player == null || c.world == null || c.options.hudHidden) return;
+                  var p = c.player;
+                  var w = c.world;
+                  BlockPos pos = p.getBlockPos();
+                  List<String> lines = new ArrayList<>();
+
+                  if (on("fps")) lines.add("FPS: " + c.getCurrentFps());
+                  if (on("coords")) lines.add(String.format("XYZ: %.1f / %.1f / %.1f", p.getX(), p.getY(), p.getZ()));
+                  if (on("compass")) lines.add("Yon: " + compass(p.getYaw()));
+                  if (on("speed")) lines.add(String.format("Hiz: %.2f blok/s", bps));
+                  if (on("cps")) lines.add("CPS: " + countCps());
+                  if (on("ping")) {
+                      var entry = c.getNetworkHandler() == null ? null
+                              : c.getNetworkHandler().getPlayerListEntry(p.getUuid());
+                      lines.add("Ping: " + (entry == null ? "?" : entry.getLatency()) + " ms");
+                  }
+                  if (on("memory")) {
+                      Runtime rt = Runtime.getRuntime();
+                      long used = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+                      lines.add("RAM: " + used + " / " + rt.maxMemory() / (1024 * 1024) + " MB");
+                  }
+                  if (on("clock")) lines.add("Saat: " + LocalTime.now().withNano(0));
+                  if (on("daycount")) lines.add("Gun: " + (w.getTimeOfDay() / 24000L));
+                  if (on("time")) {
+                      long t = (w.getTimeOfDay() + 6000) % 24000;
+                      lines.add(String.format("Oyun saati: %02d:%02d", t / 1000, (t % 1000) * 60 / 1000));
+                  }
+                  if (on("biome")) {
+                      lines.add("Biyom: " + w.getBiome(pos).getKey().map(k -> k.getValue().getPath()).orElse("?"));
+                  }
+                  if (on("dimension")) lines.add("Boyut: " + w.getRegistryKey().getValue().getPath());
+                  if (on("light")) lines.add("Isik seviyesi: " + w.getLightLevel(pos));
+                  if (on("chunk")) {
+                      ChunkPos cp = p.getChunkPos();
+                      lines.add("Chunk: " + cp.x + ", " + cp.z);
+                  }
+                  if (on("health")) lines.add(String.format("Can: %.1f / %.1f", p.getHealth(), p.getMaxHealth()));
+                  if (on("hunger")) lines.add("Aclik: " + p.getHungerManager().getFoodLevel() + " / 20");
+                  if (on("armor")) lines.add("Zirh: " + p.getArmor());
+                  if (on("xp")) lines.add("XP seviyesi: " + p.experienceLevel);
+                  if (on("durability")) {
+                      ItemStack stack = p.getMainHandStack();
+                      if (stack.isDamageable()) {
+                          lines.add("Dayaniklilik: " + (stack.getMaxDamage() - stack.getDamage()) + " / " + stack.getMaxDamage());
+                      }
+                  }
+                  if (on("weather")) {
+                      lines.add("Hava: " + (w.isThundering() ? "Firtinali" : w.isRaining() ? "Yagmurlu" : "Acik"));
+                  }
+                  if (on("moonphase")) lines.add("Ay evresi: " + w.getMoonPhase());
+                  if (on("difficulty")) lines.add("Zorluk: " + w.getDifficulty().getName());
+                  if (on("entities")) {
+                      int count = 0;
+                      for (var e : w.getEntities()) count++;
+                      lines.add("Varlik sayisi: " + count);
+                  }
+                  if (on("session")) {
+                      long s = (System.currentTimeMillis() - START) / 1000;
+                      lines.add(String.format("Oturum: %02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60));
+                  }
+                  if (on("waypoint") && !waypoints.isEmpty()) {
+                      double bestD = Double.MAX_VALUE;
+                      int bestI = 0;
+                      for (int i = 0; i < waypoints.size(); i++) {
+                          double[] wp = waypoints.get(i);
+                          double d = Math.hypot(wp[0] - p.getX(), wp[2] - p.getZ());
+                          if (d < bestD) {
+                              bestD = d;
+                              bestI = i;
+                          }
+                      }
+                      lines.add(String.format("En yakin: WP%d (%.0f blok)", bestI + 1, bestD));
+                  }
+
+                  int y = 6;
+                  for (String s : lines) {
+                      ctx.drawTextWithShadow(c.textRenderer, Text.literal(s), 6, y, 0xFFFFFF);
+                      y += 10;
+                  }
+              }
+
+              static int countCps() {
+                  long now = System.currentTimeMillis();
+                  while (!clicks.isEmpty() && now - clicks.peekFirst() > 1000) clicks.pollFirst();
+                  return clicks.size();
+              }
+
+              static String compass(float yaw) {
+                  String[] names = {"K", "KD", "D", "GD", "G", "GB", "B", "KB"};
+                  double n = ((yaw + 180) % 360 + 360) % 360;
+                  return names[(int) Math.round(n / 45.0) % 8];
+              }
+          }
+          EOF
+
+          ./gradlew build
+
+      - name: Jar'i yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hudhelper
+          path: template/build/libs/*.jar
